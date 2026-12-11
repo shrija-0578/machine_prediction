@@ -11,7 +11,7 @@ app = FastAPI(title="Machine Health Diagnostic API")
 # Load saved LightGBM artifact (model + feature names + tuned threshold)
 artifact = joblib.load("pdm_early_warning_lgbm.pkl")
 model = artifact["model"]
-FEATURE_COLS = artifact["feature_cols"]
+FEATURE_COLS = artifact["features"]
 THRESHOLD = float(artifact["threshold"])
 
 MODEL_CODE_MAP = {"model1": 0, "model2": 1, "model3": 2, "model4": 3}

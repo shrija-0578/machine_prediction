@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Machine Health Diagnostic — 24h Telemetry Check</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Machine Health Diagnostic — 24h Telemetry Check</h1>
+      <span class="meta-tag">LightGBM Early Warning • Cutoff 90.0%</span>
+    </header>
+
+    <div class="panel">
+      <form id="diagForm">
+        <div class="form-grid">
+          <div>
+            <label for="csvFile">24-Hour Telemetry CSV</label>
+            <input type="file" id="csvFile" accept=".csv" required />
+          </div>
+          <div>
+            <label for="ageInput">Fallback Age (yrs)</label>
+            <input type="number" id="ageInput" value="12" min="0" max="50" />
+          </div>
+          <div>
+            <label for="modelInput">Fallback Model</label>
+            <select id="modelInput">
+              <option value="model1">model1</option>
+              <option value="model2">model2</option>
+              <option value="model3" selected>model3</option>
+              <option value="model4">model4</option>
+            </select>
+          </div>
+          <div>
+            <button type="submit" id="submitBtn">Analyze Health</button>
+          </div>
+        </div>
+        <div class="helper-row">
+          <span>Required columns: <code>volt, rotate, pressure, vibration</code> (optional: <code>datetime, machineID, age, model</code>)</span>
+          <a href="/api/template-csv">Download Sample 24h CSV</a>
+        </div>
+      </form>
+    </div>
+
+    <div id="errorBox" class="error-box"></div>
+
+    <div id="results">
+      <div id="statusBanner" class="status-banner status-normal">
+        <div>
+          <div id="statusVerdict" class="status-title"></div>
+          <div id="statusMeta" class="status-sub"></div>
+        </div>
+        <div class="risk-readout">
+          <div id="riskNumber" class="risk-number"></div>
+          <div id="riskCaption" class="risk-caption"></div>
+        </div>
+      </div>
+
+      <div class="sensor-grid" id="sensorGrid"></div>
+
+      <div class="panel">
+        <div class="table-header">Hourly Telemetry &amp; Risk Log (Latest 24h Window)</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Volt</th>
+                <th>Rotate</th>
+                <th>Pressure</th>
+                <th>Vibration</th>
+                <th>Risk Prob</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById("diagForm");
+    const errorBox = document.getElementById("errorBox");
+    const results = document.getElementById("results");
+    const submitBtn = document.getElementById("submitBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.style.display = "none";
+      const fileInput = document.getElementById("csvFile");
+      if (!fileInput.files.length) return;
+
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+      formData.append("age", document.getElementById("ageInput").value);
+      formData.append("machine_model", document.getElementById("modelInput").value);
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Analyzing...";
+
+      try {
+        const res = await fetch("/api/predict", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Prediction failed.");
+        renderResults(data);
+      } catch (err) {
+        results.style.display = "none";
+        errorBox.textContent = err.message;
+        errorBox.style.display = "block";
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Analyze Health";
+      }
+    });
+
+    function renderResults(data) {
+      const banner = document.getElementById("statusBanner");
+      banner.className = `status-banner status-${data.status}`;
+
+      document.getElementById("statusVerdict").textContent = data.verdict;
+      document.getElementById("statusMeta").textContent =
+        `Machine #${data.machine_id} • Model: ${data.model} • Age: ${data.age} yrs • Window: ${data.rows_analyzed} hrs`;
+      document.getElementById("riskNumber").textContent = `${data.latest_risk_pct}%`;
+      document.getElementById("riskCaption").textContent = `Failure Risk (Threshold: ${data.threshold_pct}%)`;
+
+      const sensorGrid = document.getElementById("sensorGrid");
+      const labels = { volt: "Voltage", rotate: "Rotation", pressure: "Pressure", vibration: "Vibration" };
+      sensorGrid.innerHTML = Object.entries(labels).map(([key, title]) => {
+        const s = data.sensors[key];
+        return `
+          <div class="sensor-card">
+            <div class="sensor-name">${title}</div>
+            <div class="sensor-val">${s.latest}</div>
+            <div class="sensor-avg">24h Avg: ${s.mean_24h} (±${s.std_24h})</div>
+          </div>
+        `;
+      }).join("");
+
+      const logBody = document.getElementById("logBody");
+      logBody.innerHTML = data.hourly_log.map((row) => `
+        <tr class="${row.alert ? "row-alert" : ""}">
+          <td>${row.timestamp}</td>
+          <td>${row.volt}</td>
+          <td>${row.rotate}</td>
+          <td>${row.pressure}</td>
+          <td>${row.vibration}</td>
+          <td>${row.risk_pct}%</td>
+          <td>${row.alert ? "ALERT" : "OK"}</td>
+        </tr>
+      `).join("");
+
+      results.style.display = "block";
+    }
+  </script>
+</body>
+</html>
